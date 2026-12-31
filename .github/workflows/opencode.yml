@@ -62,16 +62,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run DeepSeek and collect changes
+      - name: Download and verify OpenCode
+        run: |
+          curl -fsSL --retry 3 https://github.com/anomalyco/opencode/releases/download/v2.7.0/opencode-linux-x64.tar.gz -o "$RUNNER_TEMP/oc.tar.gz"
+          echo "da3079ad0a80fa2c4c751ac5a14e1d6f7877f2529cbc417a039fe563e7171c60  $RUNNER_TEMP/oc.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/oc.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/opencode" --version
+
+      - name: Run DeepSeek
         env:
           TITLE: ${{ github.event.issue.title }}
           BODY: ${{ github.event.issue.body }}
           COMMAND: ${{ github.event.comment.body }}
         run: |
-          curl -fsSL --retry 3 https://github.com/anomalyco/opencode/releases/download/v2.7.0/opencode-linux-x64.tar.gz -o "$RUNNER_TEMP/oc.tar.gz"
-          echo "da3079ad0a80fa2c4c751ac5a14e1d6f7877f2529cbc417a039fe563e7171c60  $RUNNER_TEMP/oc.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/oc.tar.gz" -C "$RUNNER_TEMP"
-          mkdir "$RUNNER_TEMP/result"
+          events="$RUNNER_TEMP/events.jsonl"
+          status=0
           request=${COMMAND#* }
           if [[ "$COMMAND" != *" "* || -z "${request//[[:space:]]/}" ]]; then
             request="Implement the change described in the issue."
@@ -87,9 +92,25 @@ jobs:
           Issue: $TITLE
           $BODY
 
-          Maintainer request: $request" > "$RUNNER_TEMP/events.jsonl"
-          jq -ser 'if any(.type == "error") then error("OpenCode failed")
-                   else [ .[] | select(.type == "text") | .part.text ] | last | select(length > 0) | .[:30000] end' \
+          Maintainer request: $request" > "$events" || status=$?
+          # Report the error category without exposing prompts or tool output.
+          category=$(jq -sr '
+            [ .[] | select(.type == "error") | .error | tostring ] |
+            if length == 0 then ""
+            elif any(test("429|rate.limit|too many requests"; "i")) then "Rate limit reached"
+            elif any(test("401|403|unauthorized|forbidden"; "i")) then "Access denied"
+            elif any(test("timeout|timed out|overloaded|50[0234]"; "i")) then "Service unavailable or timed out"
+            else "OpenCode reported an error" end' "$events") || category="Invalid OpenCode event stream"
+          if [[ -n "$category" || "$status" != 0 ]]; then
+            echo "::error::${category:-OpenCode exited unexpectedly} (exit $status)"
+            exit 1
+          fi
+
+      - name: Extract reply and collect changes
+        run: |
+          mkdir "$RUNNER_TEMP/result"
+          jq -ser '[ .[] | select(.type == "text") | .part.text | select(length > 0) ] |
+            last // error("OpenCode returned no reply") | .[:30000]' \
             "$RUNNER_TEMP/events.jsonl" > "$RUNNER_TEMP/result/reply.md"
           git add -A
           git diff --cached --binary "$GITHUB_SHA" > "$RUNNER_TEMP/result/changes.patch"
