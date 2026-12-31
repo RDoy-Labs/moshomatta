@@ -2,7 +2,8 @@
 set -euo pipefail
 
 repo="repos/$GITHUB_REPOSITORY"
-command=${COMMAND#* }
+source "$(dirname "${BASH_SOURCE[0]}")/command.sh"
+parse_command
 command=${command,,}
 artifacts=$(gh api --paginate "$repo/actions/artifacts?name=$SESSION&per_page=100" |
   jq -r --arg name "$SESSION" '.artifacts[] | select(.name == $name and .expired == false)
@@ -28,7 +29,7 @@ if [[ ! "$command" =~ ^fresh([[:space:]]|$) ]]; then
   while read -r id run created; do
     [[ -n "$id" && "$run" != "$GITHUB_RUN_ID" ]] || continue
     result=$(gh api "$repo/actions/runs/$run" \
-      --jq 'select(.event == "issue_comment" and .path == ".github/workflows/opencode.yml") | .conclusion')
+      --jq 'select((.event == "issues" or .event == "issue_comment") and .path == ".github/workflows/opencode.yml") | .conclusion')
     if [[ "$result" == success ]]; then
       previous=$run
       history="Saved $created ([run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run))"

@@ -5,6 +5,32 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+export GITHUB_EVENT_PATH="$tmp/event.json" GITHUB_EVENT_NAME=issues
+source ./command.sh
+event() {
+  jq -n --arg body "$1" --arg comment "${2:-}" \
+    '{issue: {body: $body}, comment: {body: $comment}}' > "$GITHUB_EVENT_PATH"
+}
+event '/oc, Fix this bug'
+parse_command
+[[ "$command" == 'Fix this bug' ]]
+event $'/opencode\r\nFirst line\nSecond line'
+parse_command
+[[ "$command" == $'First line\nSecond line' ]]
+event '/oc'
+parse_command
+[[ -z "$command" ]]
+for text in '/octopus' '/opencodex' 'Mention /oc later' ''; do
+  event "$text"
+  if parse_command; then exit 1; fi
+done
+GITHUB_EVENT_NAME=issue_comment
+event '/oc reset' 'Just a comment'
+if parse_command; then exit 1; fi
+event '/oc reset' '/OC: Follow up'
+parse_command
+[[ "$command" == 'Follow up' ]]
+
 export ISSUE=7 GITHUB_REPOSITORY_ID=101
 OPENCODE_SESSION_KEY=$(openssl rand -base64 32)
 export OPENCODE_SESSION_KEY
@@ -35,8 +61,10 @@ gh() {
       {"id":3,"name":"opencode-session-70","expired":false,"workflow_run":{"id":109},"created_at":"today"}
     ]}' ;;
     'api --silent') echo "${5##*/}" ;;
-    'api repos/owner/example/actions/runs/101') echo success ;;
-    'api repos/owner/example/actions/runs/102') echo failure ;;
+    'api repos/owner/example/actions/runs/101')
+      echo '{"event":"issues","path":".github/workflows/opencode.yml","conclusion":"success"}' | jq -r "$4" ;;
+    'api repos/owner/example/actions/runs/102')
+      echo '{"event":"issue_comment","path":".github/workflows/opencode.yml","conclusion":"failure"}' | jq -r "$4" ;;
     'api repos/owner/example/git/matching-refs/'*)
       echo '[{"ref":"refs/heads/opencode/issue-70","object":{"sha":"wrong"}},
              {"ref":"refs/heads/opencode/issue-7","object":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]' ;;
@@ -46,7 +74,7 @@ gh() {
 }
 plan() (
   : > "$GITHUB_OUTPUT"
-  COMMAND=$1
+  event '/oc original request' "$1"
   source ./prepare.sh
 )
 plan '/oc continue'

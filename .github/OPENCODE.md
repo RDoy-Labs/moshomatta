@@ -23,7 +23,17 @@ the key affects every issue. Reset an issue to discard unreadable history.
 
 ## Commands
 
-Anyone with write access can post a new comment on an issue:
+Anyone with write access can start a new issue description or a new issue
+comment with `/oc` or `/opencode`. For example, open an issue with this body:
+
+```text
+/oc
+Add a regression test for empty input and fix the crash.
+```
+
+You can also write `/oc, fix the crash` or `/opencode: explain the error`.
+The command must come first. Editing an existing issue or comment does not
+trigger a run. Continue the same session by posting new command comments:
 
 - `/oc` implements the issue.
 - `/oc Explain the likely cause without editing files.` requests a reply.
@@ -35,12 +45,12 @@ Anyone with write access can post a new comment on an issue:
 - `/oc status` reports the most recent saved session, branch and open PR.
   Status and reset do not invoke DeepSeek.
 
-The bot reacts to the command comment: 👀 accepted, 🚀 dispatched,
+The bot reacts to the issue or comment that triggered the run: 👀 accepted, 🚀 dispatched,
 🎉 PR opened or updated, 👍 answered without edits, or 😕 run failed.
 Reactions accumulate and are best effort.
 
-Start a new comment with the command. The agent sees the issue title, body,
-triggering comment and restored OpenCode conversation. Other comments and
+The agent sees the issue title, body, triggering comment (if any)
+and restored OpenCode conversation. Other comments and
 runs before persistence was enabled are not imported. Commands on the same
 issue queue while another run is active.
 

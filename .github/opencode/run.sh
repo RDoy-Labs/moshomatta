@@ -25,11 +25,17 @@ if [[ -f "$temp/import.json" ]]; then
   args=(--session "$id")
 fi
 
-request=${COMMAND#* }
+source "$(dirname "${BASH_SOURCE[0]}")/command.sh"
+parse_command
+request=$command
+BODY=''
+if [[ "$GITHUB_EVENT_NAME" == issue_comment ]]; then
+  BODY=$(jq -r '.issue.body // ""' "$GITHUB_EVENT_PATH")
+fi
 if [[ "${request,,}" =~ ^fresh([[:space:]]|$) ]]; then
   request=${request:5}
 fi
-if [[ "$COMMAND" != *" "* || -z "${request//[[:space:]]/}" ]]; then
+if [[ -z "${request//[[:space:]]/}" ]]; then
   request="Implement the change described in the issue."
 fi
 

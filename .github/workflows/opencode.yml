@@ -2,6 +2,8 @@ name: OpenCode
 run-name: "OpenCode on issue #${{ github.event.issue.number }}"
 
 on:
+  issues:
+    types: [opened]
   issue_comment:
     types: [created]
 
@@ -14,15 +16,16 @@ env:
   ISSUE: ${{ github.event.issue.number }}
   BRANCH: opencode/issue-${{ github.event.issue.number }}
   SESSION: opencode-session-${{ github.event.issue.number }}
-  REACTIONS: repos/${{ github.repository }}/issues/comments/${{ github.event.comment.id }}/reactions
+  REACTIONS: repos/${{ github.repository }}/issues/${{ github.event_name == 'issues' && github.event.issue.number || format('comments/{0}', github.event.comment.id) }}/reactions
 
 jobs:
   prepare:
     if: >-
       !github.event.issue.pull_request &&
-      github.event.comment.user.type == 'User' &&
-      (github.event.comment.body == '/oc' || startsWith(github.event.comment.body, '/oc ') ||
-       github.event.comment.body == '/opencode' || startsWith(github.event.comment.body, '/opencode '))
+      ((github.event_name == 'issues' && github.event.issue.user.type == 'User' &&
+        (startsWith(github.event.issue.body, '/oc') || startsWith(github.event.issue.body, '/opencode'))) ||
+       (github.event_name == 'issue_comment' && github.event.comment.user.type == 'User' &&
+        (startsWith(github.event.comment.body, '/oc') || startsWith(github.event.comment.body, '/opencode'))))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -37,13 +40,18 @@ jobs:
       pr: ${{ steps.plan.outputs.pr }}
       save: ${{ steps.plan.outputs.save }}
     steps:
-      - name: Require repository write access
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate command and require repository write access
         id: access
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMENTER: ${{ github.event.comment.user.login }}
+          AUTHOR: ${{ github.event_name == 'issues' && github.event.issue.user.login || github.event.comment.user.login }}
         run: |
-          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENTER/permission" --jq .permission)
+          source .github/opencode/command.sh
+          parse_command || exit 0
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$AUTHOR/permission" --jq .permission)
           case "$permission" in
             admin|write|maintain) echo 'authorized=true' >> "$GITHUB_OUTPUT" ;;
             *) echo 'Only writers can run OpenCode.' ;;
@@ -54,16 +62,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api --silent "$REACTIONS" -f content=eyes
-      - uses: actions/checkout@v6
-        if: steps.access.outputs.authorized == 'true'
-        with:
-          persist-credentials: false
       - name: Resolve issue branch and session
         id: plan
         if: steps.access.outputs.authorized == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMAND: ${{ github.event.comment.body }}
           HAS_KEY: ${{ secrets.OPENCODE_SESSION_KEY != '' }}
         run: bash .github/opencode/prepare.sh
       - name: Mark dispatched or answered
@@ -113,8 +116,6 @@ jobs:
       - name: Run DeepSeek and export session in isolation
         env:
           TITLE: ${{ github.event.issue.title }}
-          BODY: ${{ github.event.issue.body }}
-          COMMAND: ${{ github.event.comment.body }}
           BASE: ${{ needs.prepare.outputs.base }}
           SAVE: ${{ needs.prepare.outputs.save }}
         run: bash control/.github/opencode/run.sh
