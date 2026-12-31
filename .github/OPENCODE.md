@@ -11,6 +11,10 @@ Anyone with write access can post a new comment on an issue:
 - `/oc Explain the likely cause without editing files.` requests a reply.
 - `/opencode Add a regression test and fix this bug.` gives specific instructions.
 
+The bot reacts to the command comment: 👀 accepted, 🚀 dispatched,
+🎉 PR opened, 👍 answered without edits, or 😕 run failed.
+Reactions accumulate and are best effort.
+
 The command must start the comment. The agent sees the issue title, body,
 and triggering comment. Each run starts from the default branch. Edits produce
 a new PR linked from the issue. With no edits, the answer goes on the issue.

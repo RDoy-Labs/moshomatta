@@ -7,17 +7,20 @@ on:
 
 permissions: {}
 
+env:
+  REACTIONS: repos/${{ github.repository }}/issues/comments/${{ github.event.comment.id }}/reactions
+
 jobs:
-  agent:
+  authorize:
     if: >-
       !github.event.issue.pull_request &&
       github.event.comment.user.type == 'User' &&
       (github.event.comment.body == '/oc' || startsWith(github.event.comment.body, '/oc ') ||
        github.event.comment.body == '/opencode' || startsWith(github.event.comment.body, '/opencode '))
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     permissions:
-      contents: read
+      issues: write
     outputs:
       authorized: ${{ steps.access.outputs.authorized }}
     steps:
@@ -33,13 +36,33 @@ jobs:
             *) echo 'Only writers can run OpenCode.' ;;
           esac
 
-      - uses: actions/checkout@v6
+      - name: Acknowledge command
         if: steps.access.outputs.authorized == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --silent "$REACTIONS" -f content=eyes
+
+      - name: Mark work dispatched
+        if: steps.access.outputs.authorized == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --silent "$REACTIONS" -f content=rocket
+
+  agent:
+    needs: authorize
+    if: needs.authorize.outputs.authorized == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
       - name: Run DeepSeek and collect changes
-        if: steps.access.outputs.authorized == 'true'
         env:
           TITLE: ${{ github.event.issue.title }}
           BODY: ${{ github.event.issue.body }}
@@ -72,7 +95,6 @@ jobs:
           git diff --cached --binary "$GITHUB_SHA" > "$RUNNER_TEMP/result/changes.patch"
 
       - uses: actions/upload-artifact@v4
-        if: steps.access.outputs.authorized == 'true'
         with:
           name: result
           path: ${{ runner.temp }}/result
@@ -80,7 +102,6 @@ jobs:
 
   publish:
     needs: agent
-    if: needs.agent.outputs.authorized == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -94,6 +115,7 @@ jobs:
           name: result
           path: ${{ runner.temp }}/result
       - name: Publish without executing generated code
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number }}
@@ -112,6 +134,29 @@ jobs:
             url=$(gh pr create --head "$branch" --base "$GITHUB_REF_NAME" \
               --title "OpenCode: address issue #$ISSUE" --body-file "$result/reply.md")
             gh issue comment "$ISSUE" --body "Proposed changes: $url"
+            echo 'reaction=hooray' >> "$GITHUB_OUTPUT"
           else
             gh issue comment "$ISSUE" --body-file "$result/reply.md"
+            echo 'reaction=+1' >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Mark command completed
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REACTION: ${{ steps.publish.outputs.reaction }}
+        run: gh api --silent "$REACTIONS" -f "content=$REACTION"
+
+  failed:
+    needs: [authorize, agent, publish]
+    if: failure() && needs.authorize.outputs.authorized == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      issues: write
+    steps:
+      - name: Mark command failed
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --silent "$REACTIONS" -f content=confused
